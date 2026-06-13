@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>都道府県クイズ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; }
+  .pref-rect { fill: #cbd5e1; stroke: #475569; stroke-width: 0.5; }
+  .pref-rect.highlight { fill: #fbbf24; }
+  .pref-rect:hover { fill: #94a3b8; }
+  .choice-btn:focus { outline: 2px solid #2563eb; outline-offset: 2px; }
+</style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+<div class="max-w-3xl mx-auto p-4">
+  <header class="mb-4">
+    <h1 class="text-2xl font-bold text-slate-800">都道府県クイズ</h1>
+    <p class="text-sm text-slate-600">47 都道府県を 4 択で学習。3 モード（地方/面積/県庁所在地）対応。</p>
+  </header>
+
+  <nav class="flex flex-wrap gap-2 mb-4 text-sm" role="tablist">
+    <button id="tab-quiz" class="px-3 py-1 bg-blue-600 text-white rounded" role="tab">クイズ</button>
+    <button id="tab-stats" class="px-3 py-1 bg-slate-200 rounded" role="tab">統計</button>
+    <button id="tab-fav" class="px-3 py-1 bg-slate-200 rounded" role="tab">お気に入り</button>
+    <button id="tab-history" class="px-3 py-1 bg-slate-200 rounded" role="tab">履歴</button>
+    <button id="tab-list" class="px-3 py-1 bg-slate-200 rounded" role="tab">一覧</button>
+  </nav>
+
+  <div id="view-quiz" class="bg-white p-4 rounded shadow">
+    <div class="flex flex-wrap gap-2 mb-3 items-center text-sm">
+      <label>モード:
+        <select id="mode-select" class="border rounded px-2 py-1">
+          <option value="region">県名→地方</option>
+          <option value="area">県名→面積順位</option>
+          <option value="capital">県名→県庁所在地</option>
+        </select>
+      </label>
+      <label>地方:
+        <select id="region-filter" class="border rounded px-2 py-1">
+          <option value="all">すべて</option>
+          <option value="北海道">北海道</option>
+          <option value="東北">東北</option>
+          <option value="関東">関東</option>
+          <option value="中部">中部</option>
+          <option value="近畿">近畿</option>
+          <option value="中国">中国</option>
+          <option value="四国">四国</option>
+          <option value="九州沖縄">九州沖縄</option>
+        </select>
+      </label>
+      <label class="ml-2">
+        <input type="checkbox" id="weak-mode"> 苦手リプレイ
+      </label>
+      <button id="next-btn" class="ml-auto px-3 py-1 bg-emerald-600 text-white rounded">次の問題</button>
+    </div>
+
+    <div id="question-area" class="border rounded p-4 bg-slate-50">
+      <p class="text-sm text-slate-500" id="q-info">問題</p>
+      <p class="text-lg font-semibold mt-1" id="q-text">読み込み中...</p>
+      <div id="q-map" class="my-2"></div>
+      <div id="choices" class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+      <div id="result" class="mt-3 text-sm" aria-live="polite"></div>
+      <div class="mt-2 flex gap-2">
+        <button id="fav-btn" class="text-xs px-2 py-1 bg-yellow-100 rounded">★ お気に入り</button>
+        <span id="streak" class="text-xs text-slate-600 ml-auto"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="view-stats" class="bg-white p-4 rounded shadow hidden">
+    <h2 class="font-bold mb-2">累計統計</h2>
+    <div id="stats-content" class="text-sm"></div>
+    <h3 class="font-bold mt-4 mb-2">誤答上位（苦手）</h3>
+    <ul id="weak-list" class="text-sm list-disc list-inside"></ul>
+    <button id="reset-stats" class="mt-3 text-xs px-2 py-1 bg-red-100 text-red-700 rounded">統計リセット</button>
+  </div>
+
+  <div id="view-fav" class="bg-white p-4 rounded shadow hidden">
+    <h2 class="font-bold mb-2">お気に入り（最大30件）</h2>
+    <ul id="fav-list" class="text-sm divide-y"></ul>
+  </div>
+
+  <div id="view-history" class="bg-white p-4 rounded shadow hidden">
+    <h2 class="font-bold mb-2">学習履歴（30日分）</h2>
+    <table class="w-full text-sm">
+      <thead><tr class="border-b"><th class="text-left py-1">日付</th><th class="text-left">出題</th><th class="text-left">正解</th><th class="text-left">正解率</th></tr></thead>
+      <tbody id="history-body"></tbody>
+    </table>
+  </div>
+
+  <div id="view-list" class="bg-white p-4 rounded shadow hidden">
+    <h2 class="font-bold mb-2">都道府県一覧（47件）</h2>
+    <input id="list-search" placeholder="検索..." class="border rounded px-2 py-1 text-sm w-full mb-2">
+    <div id="pref-list" class="text-sm grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-96 overflow-y-auto"></div>
+  </div>
+
+  <footer class="mt-6 text-xs text-slate-500 text-center">
+    <p>ローカル処理のみ・外部送信ゼロ。地図は教育目的の概念図（矩形配置）です。</p>
+  </footer>
+</div>
+
+<script>
+const STORAGE_PREFIX = 'prefectures_quiz_jp_';
+// [県名, 県庁所在地, 地方, 面積km2, グリッド位置 [col,row]]
+const PREFECTURES = [
+  ['北海道','札幌市','北海道',83424,[6,0]],
+  ['青森県','青森市','東北',9646,[6,1]],
+  ['岩手県','盛岡市','東北',15275,[6,2]],
+  ['宮城県','仙台市','東北',7282,[5,2]],
+  ['秋田県','秋田市','東北',11638,[5,1]],
+  ['山形県','山形市','東北',9323,[5,3]],
+  ['福島県','福島市','東北',13784,[6,3]],
+  ['茨城県','水戸市','関東',6097,[6,4]],
+  ['栃木県','宇都宮市','関東',6408,[5,4]],
+  ['群馬県','前橋市','関東',6362,[4,4]],
+  ['埼玉県','さいたま市','関東',3797,[5,5]],
+  ['千葉県','千葉市','関東',5157,[6,5]],
+  ['東京都','東京（新宿区）','関東',2194,[5,6]],
+  ['神奈川県','横浜市','関東',2416,[5,7]],
+  ['新潟県','新潟市','中部',12584,[4,3]],
+  ['富山県','富山市','中部',4248,[3,4]],
+  ['石川県','金沢市','中部',4186,[2,4]],
+  ['福井県','福井市','中部',4191,[2,5]],
+  ['山梨県','甲府市','中部',4465,[4,6]],
+  ['長野県','長野市','中部',13562,[4,5]],
+  ['岐阜県','岐阜市','中部',10621,[3,5]],
+  ['静岡県','静岡市','中部',7777,[4,7]],
+  ['愛知県','名古屋市','中部',5173,[3,6]],
+  ['三重県','津市','近畿',5774,[3,7]],
+  ['滋賀県','大津市','近畿',4017,[2,6]],
+  ['京都府','京都市','近畿',4612,[2,7]],
+  ['大阪府','大阪市','近畿',1905,[1,7]],
+  ['兵庫県','神戸市','近畿',8401,[1,6]],
+  ['奈良県','奈良市','近畿',3691,[2,8]],
+  ['和歌山県','和歌山市','近畿',4725,[1,8]],
+  ['鳥取県','鳥取市','中国',3507,[0,6]],
+  ['島根県','松江市','中国',6708,[0,5]],
+  ['岡山県','岡山市','中国',7114,[0,7]],
+  ['広島県','広島市','中国',8479,[0,8]],
+  ['山口県','山口市','中国',6113,[0,9]],
+  ['徳島県','徳島市','四国',4147,[1,9]],
+  ['香川県','高松市','四国',1877,[1,10]],
+  ['愛媛県','松山市','四国',5676,[0,10]],
+  ['高知県','高知市','四国',7104,[0,11]],
+  ['福岡県','福岡市','九州沖縄',4987,[0,12]],
+  ['佐賀県','佐賀市','九州沖縄',2441,[0,13]],
+  ['長崎県','長崎市','九州沖縄',4131,[0,14]],
+  ['熊本県','熊本市','九州沖縄',7409,[1,13]],
+  ['大分県','大分市','九州沖縄',6341,[1,12]],
+  ['宮崎県','宮崎市','九州沖縄',7735,[1,14]],
+  ['鹿児島県','鹿児島市','九州沖縄',9187,[0,15]],
+  ['沖縄県','那覇市','九州沖縄',2282,[0,16]],
+];
+
+// 面積順位を事前算出
+const areaRanked = [...PREFECTURES].sort((a,b)=>b[3]-a[3]);
+const areaRankMap = {};
+areaRanked.forEach((p,i)=>{ areaRankMap[p[0]] = i+1; });
+
+let currentQ = null;
+let stats = load('stats', { total: 0, correct: 0, weak: {} });
+let favorites = load('favorites', []);
+let history = load('history', {});
+
+function load(key, def) {
+  try { const v = localStorage.getItem(STORAGE_PREFIX + key); return v ? JSON.parse(v) : def; }
+  catch(e) { return def; }
+}
+function save(key, val) {
+  try { localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(val)); } catch(e) {}
+}
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function pruneHistory() {
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate()-30);
+  const cutoffStr = cutoff.toISOString().slice(0,10);
+  for (const d of Object.keys(history)) if (d < cutoffStr) delete history[d];
+}
+
+// SVG 簡略地図（矩形グリッド配置）
+function renderMap(highlight) {
+  const CELL = 28;
+  const cols = 8, rows = 17;
+  const W = cols * CELL, H = rows * CELL;
+  let rects = '';
+  PREFECTURES.forEach(p => {
+    const [col,row] = p[4];
+    const cls = (p[0] === highlight) ? 'pref-rect highlight' : 'pref-rect';
+    rects += `<rect class="${cls}" x="${col*CELL+1}" y="${row*CELL+1}" width="${CELL-2}" height="${CELL-2}" rx="2"><title>${p[0]}</title></rect>`;
+  });
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="日本地図の概念図"><rect width="${W}" height="${H}" fill="#f1f5f9"/>${rects}</svg>`;
+}
+
+function getAnswerForMode(pref, mode) {
+  if (mode === 'region') return pref[2];
+  if (mode === 'area') return `第${areaRankMap[pref[0]]}位 (${pref[3].toLocaleString()} km²)`;
+  if (mode === 'capital') return pref[1];
+  return '';
+}
+
+function pickRandom(arr, n, excludeName) {
+  const pool = arr.filter(x => !excludeName || x[0] !== excludeName);
+  const result = [];
+  const used = new Set();
+  while (result.length < n && result.length < pool.length) {
+    const i = Math.floor(Math.random()*pool.length);
+    if (!used.has(i)) { used.add(i); result.push(pool[i]); }
+  }
+  return result;
+}
+
+function generateQuestion() {
+  const mode = document.getElementById('mode-select').value;
+  const region = document.getElementById('region-filter').value;
+  const weakMode = document.getElementById('weak-mode').checked;
+  let pool = PREFECTURES;
+  if (region !== 'all') pool = pool.filter(p => p[2] === region);
+  if (pool.length < 4) pool = PREFECTURES;
+
+  let target;
+  if (weakMode) {
+    const weakEntries = Object.entries(stats.weak).sort((a,b)=>b[1]-a[1]).slice(0,10);
+    if (weakEntries.length > 0) {
+      const weakNames = weakEntries.map(e=>e[0]);
+      const candidates = pool.filter(p => weakNames.includes(p[0]));
+      target = candidates.length > 0 ? candidates[Math.floor(Math.random()*candidates.length)] : pool[Math.floor(Math.random()*pool.length)];
+    } else target = pool[Math.floor(Math.random()*pool.length)];
+  } else target = pool[Math.floor(Math.random()*pool.length)];
+
+  const targetAns = getAnswerForMode(target, mode);
+  // 正解と異なる選択肢を3つ
+  const wrongs = [];
+  const usedAns = new Set([targetAns]);
+  const candidates = PREFECTURES.filter(p => p[0] !== target[0]);
+  while (wrongs.length < 3) {
+    const c = candidates[Math.floor(Math.random()*candidates.length)];
+    const ans = getAnswerForMode(c, mode);
+    if (!usedAns.has(ans)) { usedAns.add(ans); wrongs.push(ans); }
+    if (usedAns.size > 50) break;
+  }
+  const choices = [targetAns, ...wrongs].sort(()=>Math.random()-0.5);
+  currentQ = { target, mode, targetAns, choices, answered: false };
+  renderQuestion();
+}
+
+function renderQuestion() {
+  const q = currentQ;
+  const modeText = { region:'地方', area:'面積順位', capital:'県庁所在地' }[q.mode];
+  document.getElementById('q-info').textContent = `モード: ${modeText}`;
+  document.getElementById('q-text').textContent = `${q.target[0]} の ${modeText} は？`;
+  document.getElementById('q-map').innerHTML = renderMap(q.target[0]);
+  const div = document.getElementById('choices');
+  div.innerHTML = '';
+  q.choices.forEach((c,i) => {
+    const btn = document.createElement('button');
+    btn.className = 'choice-btn px-3 py-2 bg-white border border-slate-300 rounded text-left hover:bg-slate-100';
+    btn.textContent = `${i+1}. ${c}`;
+    btn.onclick = () => answer(c);
+    div.appendChild(btn);
+  });
+  document.getElementById('result').textContent = '';
+  updateStreakDisplay();
+  updateFavBtn();
+}
+
+function answer(choice) {
+  if (currentQ.answered) return;
+  currentQ.answered = true;
+  const correct = choice === currentQ.targetAns;
+  stats.total++;
+  if (correct) stats.correct++;
+  else stats.weak[currentQ.target[0]] = (stats.weak[currentQ.target[0]]||0) + 1;
+  save('stats', stats);
+  const t = todayStr();
+  if (!history[t]) history[t] = { total:0, correct:0 };
+  history[t].total++; if (correct) history[t].correct++;
+  pruneHistory(); save('history', history);
+
+  const rd = document.getElementById('result');
+  if (correct) { rd.textContent = `正解! ${currentQ.target[0]} の答えは ${currentQ.targetAns} です。`; rd.className = 'mt-3 text-sm text-emerald-700 font-semibold'; }
+  else { rd.textContent = `不正解。正解は ${currentQ.targetAns} でした。`; rd.className = 'mt-3 text-sm text-red-700 font-semibold'; }
+  document.querySelectorAll('#choices button').forEach(b => {
+    b.disabled = true;
+    if (b.textContent.endsWith(currentQ.targetAns)) b.classList.add('bg-emerald-100');
+    else if (b.textContent.endsWith(choice) && !correct) b.classList.add('bg-red-100');
+  });
+  updateStreakDisplay();
+}
+
+function updateStreakDisplay() {
+  const acc = stats.total ? Math.round(stats.correct/stats.total*100) : 0;
+  document.getElementById('streak').textContent = `累計: ${stats.correct}/${stats.total} (${acc}%)`;
+}
+function updateFavBtn() {
+  if (!currentQ) return;
+  const isFav = favorites.includes(currentQ.target[0]);
+  const btn = document.getElementById('fav-btn');
+  btn.textContent = isFav ? '★ お気に入り済' : '☆ お気に入り';
+  btn.className = isFav ? 'text-xs px-2 py-1 bg-yellow-300 rounded' : 'text-xs px-2 py-1 bg-yellow-100 rounded';
+}
+document.getElementById('fav-btn').onclick = () => {
+  if (!currentQ) return;
+  const n = currentQ.target[0];
+  if (favorites.includes(n)) favorites = favorites.filter(f=>f!==n);
+  else { favorites.push(n); if (favorites.length>30) favorites.shift(); }
+  save('favorites', favorites);
+  updateFavBtn();
+};
+document.getElementById('next-btn').onclick = generateQuestion;
+document.getElementById('mode-select').onchange = generateQuestion;
+document.getElementById('region-filter').onchange = generateQuestion;
+document.getElementById('weak-mode').onchange = generateQuestion;
+
+// Views
+function renderStats() {
+  const acc = stats.total ? (stats.correct/stats.total*100).toFixed(1) : 0;
+  document.getElementById('stats-content').innerHTML = `
+    <p>出題数: <strong>${stats.total}</strong></p>
+    <p>正解数: <strong>${stats.correct}</strong></p>
+    <p>正解率: <strong>${acc}%</strong></p>
+    <p>お気に入り: <strong>${favorites.length}</strong> / 30</p>`;
+  const ws = Object.entries(stats.weak).sort((a,b)=>b[1]-a[1]).slice(0,15);
+  document.getElementById('weak-list').innerHTML = ws.length
+    ? ws.map(([n,c])=>`<li>${n} - ${c} 回誤答</li>`).join('')
+    : '<li class="text-slate-500">データなし</li>';
+}
+function renderFavorites() {
+  const ul = document.getElementById('fav-list');
+  if (favorites.length===0) { ul.innerHTML = '<li class="text-slate-500 py-2">なし</li>'; return; }
+  ul.innerHTML = favorites.map(n => {
+    const p = PREFECTURES.find(x=>x[0]===n); if (!p) return '';
+    return `<li class="py-2 flex justify-between"><span>${p[0]} (${p[2]})</span><span class="text-slate-600">${p[1]} / ${p[3].toLocaleString()}km²</span></li>`;
+  }).join('');
+}
+function renderHistory() {
+  pruneHistory();
+  const dates = Object.keys(history).sort().reverse();
+  document.getElementById('history-body').innerHTML = dates.length
+    ? dates.map(d=>{ const h=history[d]; const a=h.total?Math.round(h.correct/h.total*100):0; return `<tr class="border-b"><td class="py-1">${d}</td><td>${h.total}</td><td>${h.correct}</td><td>${a}%</td></tr>`; }).join('')
+    : '<tr><td colspan="4" class="py-2 text-slate-500">データなし</td></tr>';
+}
+function renderList(filter='') {
+  const f = filter.toLowerCase();
+  const filtered = PREFECTURES.filter(p => !f || p[0].toLowerCase().includes(f) || p[1].toLowerCase().includes(f) || p[2].includes(f));
+  document.getElementById('pref-list').innerHTML = filtered.map(p=>`<div class="border-b py-1">${p[0]} - ${p[1]} <span class="text-xs text-slate-500">[${p[2]} / ${p[3].toLocaleString()}km² / 面積${areaRankMap[p[0]]}位]</span></div>`).join('');
+}
+document.getElementById('list-search').oninput = e => renderList(e.target.value);
+document.getElementById('reset-stats').onclick = () => {
+  if (!confirm('累計統計と苦手データをリセットしますか?')) return;
+  stats = { total:0, correct:0, weak:{} };
+  save('stats', stats); renderStats(); updateStreakDisplay();
+};
+
+const tabs = [['quiz'],['stats'],['fav'],['history'],['list']];
+tabs.forEach(([k]) => {
+  document.getElementById('tab-'+k).onclick = () => {
+    tabs.forEach(([kk]) => {
+      document.getElementById('view-'+kk).classList.add('hidden');
+      document.getElementById('tab-'+kk).className = 'px-3 py-1 bg-slate-200 rounded';
+    });
+    document.getElementById('view-'+k).classList.remove('hidden');
+    document.getElementById('tab-'+k).className = 'px-3 py-1 bg-blue-600 text-white rounded';
+    if (k==='stats') renderStats();
+    if (k==='fav') renderFavorites();
+    if (k==='history') renderHistory();
+    if (k==='list') renderList();
+  };
+});
+
+generateQuestion();
+updateStreakDisplay();
+</script>
+</body>
+</html>
